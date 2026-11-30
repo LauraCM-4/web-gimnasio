@@ -397,30 +397,15 @@
           btnLabel +
           '</button>';
 
-        /* Lista de reservas con botón directo para cancelar; nombres añadidos siempre como texto */
+        /* Lista de reservas; nombres añadidos siempre como texto */
         if (reservas.length) {
           var ul = document.createElement("ul");
           ul.style.cssText = "list-style:none; padding:.7em 0 0; margin:1em 0 0; border-top:1px solid var(--teal-600); font-size:.86rem; color:var(--patina-300);";
 
           reservas.forEach(function (item) {
             var li = document.createElement("li");
-            li.style.cssText = "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 0;";
-
-            var nameSpan = document.createElement("span");
-            nameSpan.textContent = "• " + item.nombre;
-
-            var cancelBtn = document.createElement("button");
-            cancelBtn.type = "button";
-            cancelBtn.textContent = "Cancelar";
-            cancelBtn.style.cssText =
-              "background:none; border:1px solid var(--patina-400); color:var(--patina-300); " +
-              "border-radius:3px; padding:2px 8px; font-size:.78rem; cursor:pointer; flex-shrink:0;";
-            cancelBtn.addEventListener("click", function () {
-              cancelBooking(cls, item.id, item.nombre);
-            });
-
-            li.appendChild(nameSpan);
-            li.appendChild(cancelBtn);
+            li.style.cssText = "padding:4px 0;";
+            li.textContent = "• " + item.nombre;
             ul.appendChild(li);
           });
 
