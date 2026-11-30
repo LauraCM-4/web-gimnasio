@@ -31,7 +31,7 @@
     var lbCaption = lightbox.querySelector(".lightbox-caption");
     var closeBtn = lightbox.querySelector(".lightbox-close");
 
-    function openLightbox(link) {
+    /**function openLightbox(link) {
       lbImg.src = link.getAttribute("data-full");
       lbImg.alt = link.querySelector("img").alt || "";
       lbCaption.textContent = link.getAttribute("data-caption") || "";
@@ -43,7 +43,37 @@
       lightbox.classList.remove("is-open");
       lbImg.src = "";
       document.body.style.overflow = "";
+    }*/
+    function getSafeImageUrl(rawUrl) {
+      if (!rawUrl) return "";
+      try {
+        const parsed = new URL(rawUrl, window.location.href);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          return parsed.href;
+        }
+      } catch (e) {
+        return "";
+      }
+      return "";
     }
+
+function openLightbox(link) {
+  const safeUrl = getSafeImageUrl(link.getAttribute("data-full"));
+  if (!safeUrl) return; // Evita abrir el lightbox si la URL no es válida o es insegura
+
+  lbImg.src = safeUrl;
+  lbImg.alt = link.querySelector("img")?.alt || "";
+  lbCaption.textContent = link.getAttribute("data-caption") || "";
+  lightbox.classList.add("is-open");
+  closeBtn.focus();
+  document.body.style.overflow = "hidden";
+}
+
+function closeLightbox() {
+  lightbox.classList.remove("is-open");
+  lbImg.src = "";
+  document.body.style.overflow = "";
+}
 
     galleryLinks.forEach(function (link) {
       link.addEventListener("click", function (e) {
