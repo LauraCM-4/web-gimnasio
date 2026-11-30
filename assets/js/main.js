@@ -148,6 +148,49 @@
       return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
     }
 
+    var DAY_INDEX = {
+      "domingo": 0, "dom": 0,
+      "lunes": 1, "lun": 1,
+      "martes": 2, "mar": 2,
+      "miercoles": 3, "miércoles": 3, "mie": 3, "mié": 3,
+      "jueves": 4, "jue": 4,
+      "viernes": 5, "vie": 5,
+      "sabado": 6, "sábado": 6, "sab": 6, "sáb": 6
+    };
+
+    function classStartDate(cls) {
+      var normDay = (cls.day || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .trim();
+      var targetDay = DAY_INDEX[normDay];
+      if (typeof targetDay !== "number") return null;
+
+      var parts = (cls.time || "").split(":");
+      var hours = parseInt(parts[0], 10);
+      var minutes = parseInt(parts[1], 10) || 0;
+      if (isNaN(hours)) return null;
+
+      /* Ciclo semanal de sábado (6) a viernes (5), igual que weekKey() */
+      var now = new Date();
+      var sat = new Date(now);
+      sat.setHours(0, 0, 0, 0);
+      sat.setDate(sat.getDate() - ((sat.getDay() + 1) % 7));
+
+      var offsetFromSat = (targetDay + 1) % 7;
+      var dt = new Date(sat);
+      dt.setDate(sat.getDate() + offsetFromSat);
+      dt.setHours(hours, minutes, 0, 0);
+      return dt;
+    }
+
+    function isClassPast(cls) {
+      var start = classStartDate(cls);
+      if (!start) return false;
+      return start.getTime() <= Date.now();
+    }
+
     function makeBookingId() {
       return "r-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
     }
@@ -323,14 +366,25 @@
         var reservas = toList(currentData[cls.id]);
         var left = Math.max(0, CAPACITY - reservas.length);
         var full = left === 0;
+        var past = isClassPast(cls);
+        var unavailable = full || past;
 
         var card = document.createElement("article");
-        card.className = "service" + (full ? " is-full" : "");
-        card.style.borderTopColor = full ? "var(--patina-400)" : "var(--gold-500)";
+        card.className = "service" + (full ? " is-full" : "") + (past ? " is-past" : "");
+        card.style.borderTopColor = unavailable ? "var(--patina-400)" : "var(--gold-500)";
+        if (past) card.style.opacity = "0.72";
 
-        var badge = full
-          ? '<span style="color:var(--patina-400); font-weight:700;">Completo</span>'
-          : '<span style="color:var(--gold-300); font-weight:700;">' + left + ' / ' + CAPACITY + ' plazas libres</span>';
+        var badge;
+        if (past) {
+          badge = '<span style="color:var(--patina-400); font-weight:700;">Clase iniciada / pasada</span>';
+        } else if (full) {
+          badge = '<span style="color:var(--patina-400); font-weight:700;">Completo</span>';
+        } else {
+          badge = '<span style="color:var(--gold-300); font-weight:700;">' + left + ' / ' + CAPACITY + ' plazas libres</span>';
+        }
+
+        var btnLabel = past ? "No disponible" : (full ? "Completo" : "Elegir esta clase");
+        var btnClass = unavailable ? "btn--outline" : "btn--primary";
 
         /* Solo datos fijos de CLASSES van en innerHTML */
         card.innerHTML =
@@ -338,8 +392,8 @@
           '<h3 style="margin-bottom:.15em;">' + cls.name + '</h3>' +
           '<p style="color:var(--patina-300); margin-bottom:.6em;">' + (cls.duration ? cls.duration + ' min · ' : '') + cls.trainer + '</p>' +
           '<p style="margin-bottom:1em;">' + badge + '</p>' +
-          '<button type="button" class="btn ' + (full ? 'btn--outline' : 'btn--primary') + ' btn--block" data-pick="' + cls.id + '"' + (full ? ' disabled' : '') + '>' +
-          (full ? 'Completo' : 'Elegir esta clase') +
+          '<button type="button" class="btn ' + btnClass + ' btn--block" data-pick="' + cls.id + '"' + (unavailable ? ' disabled' : '') + '>' +
+          btnLabel +
           '</button>';
 
         /* Lista de reservas con botón directo para cancelar; nombres añadidos siempre como texto */
@@ -380,13 +434,25 @@
       select.innerHTML = '<option value="">Selecciona una clase…</option>';
       CLASSES.forEach(function (cls) {
         var left = Math.max(0, CAPACITY - toList(currentData[cls.id]).length);
+        var past = isClassPast(cls);
         var opt = document.createElement("option");
         opt.value = cls.id;
-        opt.textContent = cls.day + " " + cls.time + " — " + cls.name + (left === 0 ? " (Completo)" : " (" + left + " libres)");
-        if (left === 0) opt.disabled = true;
+        if (past) {
+          opt.textContent = cls.day + " " + cls.time + " — " + cls.name + " (Ya iniciada)";
+          opt.disabled = true;
+        } else if (left === 0) {
+          opt.textContent = cls.day + " " + cls.time + " — " + cls.name + " (Completo)";
+          opt.disabled = true;
+        } else {
+          opt.textContent = cls.day + " " + cls.time + " — " + cls.name + " (" + left + " libres)";
+        }
         select.appendChild(opt);
       });
-      if (currentValue) select.value = currentValue;
+      if (currentValue) {
+        var prevOpt = select.querySelector('option[value="' + currentValue + '"]');
+        if (prevOpt && !prevOpt.disabled) select.value = currentValue;
+        else select.value = "";
+      }
 
       /* Repoblar los desplegables del formulario de cancelación */
       syncCancelSelectors();
@@ -414,6 +480,11 @@
       var cls = CLASSES.find(function (c) { return c.id === select.value; });
       if (!cls) {
         formStatus.textContent = "Elige una clase de la lista.";
+        formStatus.className = "form-status is-error";
+        return;
+      }
+      if (isClassPast(cls)) {
+        formStatus.textContent = "No puedes reservar una clase que ya ha empezado o de un día anterior.";
         formStatus.className = "form-status is-error";
         return;
       }
@@ -450,7 +521,10 @@
     loadClasses().then(function () {
       listen();
       /* Si la página queda abierta al cambiar de semana, pasa a la nueva sola */
-      setInterval(listen, 60000);
+      setInterval(function () {
+        listen();
+        draw();
+      }, 60000);
     }).catch(function () {
       bookingGrid.textContent = "No se pudo cargar el horario de clases. Si abres la web desde un archivo local, usa un servidor (por ejemplo Live Server) o la web publicada.";
     });
@@ -570,3 +644,6 @@
     });
   }
 })();
+```[cite: 19]
+
+Con este código, en cuanto llegue o pase la hora de inicio de una clase dentro de la semana activa (sábado a viernes), el botón quedará deshabilitado como **No disponible**, aparecerá en el selector como **(Ya iniciada)** y se bloqueará también al enviar el formulario[cite: 19].
