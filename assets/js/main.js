@@ -159,14 +159,19 @@
     };
 
     function classStartDate(cls) {
-      var rawDay = (cls.day || "").toLowerCase().trim();
+      var rawDay = (cls.day || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .trim();
       var targetDay = DAY_INDEX[rawDay];
       if (typeof targetDay !== "number") return null;
 
-      var parts = (cls.time || "").split(":");
-      var hours = parseInt(parts[0], 10);
-      var minutes = parseInt(parts[1], 10) || 0;
-      if (isNaN(hours)) return null;
+      var timeMatch = (cls.time || "").match(/(\d{1,2})\s*:\s*(\d{2})/);
+      if (!timeMatch) return null;
+      var hours = parseInt(timeMatch[1], 10);
+      var minutes = parseInt(timeMatch[2], 10);
+      if (isNaN(hours) || isNaN(minutes)) return null;
 
       /* Ciclo semanal de sábado (6) a viernes (5), igual que weekKey() */
       var now = new Date();
@@ -455,7 +460,9 @@
 
       bookingGrid.querySelectorAll("[data-pick]").forEach(function (btn) {
         btn.addEventListener("click", function () {
-          select.value = btn.getAttribute("data-pick");
+          var pickedCls = CLASSES.find(function (c) { return c.id === btn.getAttribute("data-pick"); });
+          if (!pickedCls || isClassPast(pickedCls)) return;
+          select.value = pickedCls.id;
           bookingForm.scrollIntoView({ behavior: "smooth", block: "start" });
           select.focus();
         });
@@ -491,6 +498,7 @@
       formStatus.className = "form-status is-success";
 
       weekRef.child(cls.id).transaction(function (lista) {
+        if (isClassPast(cls)) return; // aborta si la clase ya empezó
         var arr = toList(lista).map(function (b) {
           return { id: b.id, nombre: b.nombre.slice(0, MAX_NAME) };
         });
@@ -503,7 +511,9 @@
           formStatus.textContent = "No se pudo enviar la reserva. Comprueba tu conexión.";
           formStatus.className = "form-status is-error";
         } else if (!committed) {
-          formStatus.textContent = "Justo se ha completado esa clase. Elige otro horario.";
+          formStatus.textContent = isClassPast(cls)
+            ? "Esa clase ya ha empezado o ha pasado."
+            : "Justo se ha completado esa clase. Elige otro horario.";
           formStatus.className = "form-status is-error";
         } else {
           formStatus.textContent = "¡Reserva realizada! " + cls.name + ", " + cls.day + " a las " + cls.time + ".";
@@ -516,7 +526,7 @@
     bookingGrid.textContent = "Cargando clases…";
     loadClasses().then(function () {
       listen();
-      /* Si la página queda abierta al cambiar de semana, pasa a la nueva sola */
+      /* Si la página queda abierta al cambiar de semana o pasa la hora de clase, refresca */
       setInterval(function () {
         listen();
         draw();
