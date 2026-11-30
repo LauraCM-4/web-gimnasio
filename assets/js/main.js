@@ -159,12 +159,8 @@
     };
 
     function classStartDate(cls) {
-      var normDay = (cls.day || "")
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .toLowerCase()
-        .trim();
-      var targetDay = DAY_INDEX[normDay];
+      var rawDay = (cls.day || "").toLowerCase().trim();
+      var targetDay = DAY_INDEX[rawDay];
       if (typeof targetDay !== "number") return null;
 
       var parts = (cls.time || "").split(":");
@@ -197,7 +193,7 @@
 
     function normalizeBooking(item, idx) {
       if (!item || typeof item.nombre !== "string") return null;
-      var cleanName = item.nombre.replace(/\s+/g, " ").trim().slice(0, MAX_NAME);
+      var cleanName = item.nombre.trim().replace(/\s+/g, " ").slice(0, MAX_NAME);
       if (!cleanName) return null;
       return {
         id: typeof item.id === "string" && item.id ? item.id : ("legacy-" + idx),
@@ -469,7 +465,7 @@
     bookingForm.addEventListener("submit", function (e) {
       e.preventDefault();
       var nameInput = bookingForm.querySelector("#r-name");
-      var nombre = nameInput.value.replace(/\s+/g, " ").trim().slice(0, MAX_NAME);
+      var nombre = nameInput.value.trim().replace(/\s+/g, " ").slice(0, MAX_NAME);
 
       if (!nombre) {
         formStatus.textContent = "Escribe tu nombre para poder reservar.";
@@ -644,6 +640,3 @@
     });
   }
 })();
-```[cite: 19]
-
-Con este código, en cuanto llegue o pase la hora de inicio de una clase dentro de la semana activa (sábado a viernes), el botón quedará deshabilitado como **No disponible**, aparecerá en el selector como **(Ya iniciada)** y se bloqueará también al enviar el formulario[cite: 19].
