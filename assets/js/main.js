@@ -32,13 +32,21 @@
     var closeBtn = lightbox.querySelector(".lightbox-close");
 
     function openLightbox(link) {
-      lbImg.src = link.getAttribute("data-full");
+      var imgSrc = link.getAttribute("data-full") || "";
+
+      if (/^(\/|\.\/|https:\/\/)/.test(imgSrc)) {
+        lbImg.src = imgSrc;
+      } else {
+        lbImg.src = "";
+      }
+
       lbImg.alt = link.querySelector("img").alt || "";
       lbCaption.textContent = link.getAttribute("data-caption") || "";
       lightbox.classList.add("is-open");
       closeBtn.focus();
       document.body.style.overflow = "hidden";
     }
+
     function closeLightbox() {
       lightbox.classList.remove("is-open");
       lbImg.src = "";
@@ -198,7 +206,11 @@
 
     function normalizeBooking(item, idx) {
       if (!item || typeof item.nombre !== "string") return null;
-      var cleanName = item.nombre.trim().replace(/\s+/g, " ").slice(0, MAX_NAME);
+      var cleanName = item.nombre
+        .trim()
+        .replace(/\s+/g, " ")
+        .replace(/[<>]/g, "")
+        .slice(0, MAX_NAME);
       if (!cleanName) return null;
       return {
         id: typeof item.id === "string" && item.id ? item.id : ("legacy-" + idx),
@@ -255,12 +267,13 @@
       placeholder.textContent = "Selecciona la reserva…";
       cancelBookingSelect.appendChild(placeholder);
 
+      /*Los nombres no deben mostrarse publicamente
       reservas.forEach(function (item) {
         var opt = document.createElement("option");
         opt.value = item.id;
         opt.textContent = item.nombre;
         cancelBookingSelect.appendChild(opt);
-      });
+      });*/
 
       if (prevVal && reservas.some(function (r) { return r.id === prevVal; })) {
         cancelBookingSelect.value = prevVal;
@@ -397,7 +410,7 @@
           btnLabel +
           '</button>';
 
-        /* Lista de reservas; nombres añadidos siempre como texto */
+        /* Lista de reservas; nombres añadidos siempre como texto 
         if (reservas.length) {
           var ul = document.createElement("ul");
           ul.style.cssText = "list-style:none; padding:.7em 0 0; margin:1em 0 0; border-top:1px solid var(--teal-600); font-size:.86rem; color:var(--patina-300);";
@@ -410,7 +423,7 @@
           });
 
           card.appendChild(ul);
-        }
+        }*/
 
         bookingGrid.appendChild(card);
       });
@@ -457,7 +470,11 @@
     bookingForm.addEventListener("submit", function (e) {
       e.preventDefault();
       var nameInput = bookingForm.querySelector("#r-name");
-      var nombre = nameInput.value.trim().replace(/\s+/g, " ").slice(0, MAX_NAME);
+      var nombre = nameInput.value
+        .trim()
+        .replace(/\s+/g, " ")
+        .replace(/[<>]/g, "")
+        .slice(0, MAX_NAME);
 
       if (!nombre) {
         formStatus.textContent = "Escribe tu nombre para poder reservar.";
