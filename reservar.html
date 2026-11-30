@@ -79,7 +79,7 @@
       <h3 style="margin-bottom:8px;">Cancelar una reserva</h3>
       <p style="color:var(--patina-300); margin-bottom:20px; font-size:.95rem;">Selecciona la clase y el nombre de la reserva que quieres anular.</p>
 
-      <form id="cancelar-form" novalidate>
+      <!--<form id="cancelar-form" novalidate>
         <div class="field">
           <label for="cancel-class-select" style="color:var(--bone-100);">Clase *</label>
           <select id="cancel-class-select" name="cancel-class-select" required>
@@ -94,7 +94,15 @@
         </div>
         <button type="submit" class="btn btn--outline btn--block">Cancelar reserva</button>
         <p class="form-status cancel-status" role="status" aria-live="polite"></p>
-      </form>
+      </form>-->
+      <form id="cancelar-form" novalidate>
+          <div class="field">
+            <label for="cancel-code" style="color:var(--bone-100);">Código de cancelación *</label>
+            <input type="text" id="cancel-code" name="cancel-code" autocomplete="off" placeholder="XXXX-XXXX-XXXX" required>
+          </div>
+          <button type="submit" class="btn btn--primary btn--block">Cancelar reserva</button>
+          <p class="form-status" role="status" aria-live="polite"></p>
+        </form>
 
     </div>
   </section>

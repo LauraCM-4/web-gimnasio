@@ -32,21 +32,13 @@
     var closeBtn = lightbox.querySelector(".lightbox-close");
 
     function openLightbox(link) {
-      var imgSrc = link.getAttribute("data-full") || "";
-
-      if (/^(\/|\.\/|https:\/\/)/.test(imgSrc)) {
-        lbImg.src = imgSrc;
-      } else {
-        lbImg.src = "";
-      }
-
+      lbImg.src = link.getAttribute("data-full");
       lbImg.alt = link.querySelector("img").alt || "";
       lbCaption.textContent = link.getAttribute("data-caption") || "";
       lightbox.classList.add("is-open");
       closeBtn.focus();
       document.body.style.overflow = "hidden";
     }
-
     function closeLightbox() {
       lightbox.classList.remove("is-open");
       lbImg.src = "";
@@ -68,296 +60,228 @@
     });
   }
 
-  /* Reserva y cancelación de plazas (aforo máx. 16 por clase, compartido entre todos los dispositivos) */
+  /* ===== Reservas con cancelación por enlace (aforo máx. 16 por clase, compartido entre dispositivos) ===== */
   var bookingGrid = document.querySelector("#reserva-grid");
   var bookingForm = document.querySelector("#reserva-form");
   var cancelForm = document.querySelector("#cancelar-form");
 
-  function initBookings() {
-    var CAPACITY = 16;
-    var MAX_NAME = 40;
-    var select = bookingForm.querySelector("#class-select");
-    var formStatus = bookingForm.querySelector(".form-status");
+  var CAPACITY = 16;
+  var MAX_NAME = 40;
+  var MAX_EMAIL = 100;
+  var CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; /* 32 símbolos, sin 0/O/1/I */
+  var CODE_LENGTH = 12;
 
-    var cancelClassSelect = cancelForm ? cancelForm.querySelector("#cancel-class-select") : null;
-    var cancelBookingSelect = cancelForm ? cancelForm.querySelector("#cancel-booking-select") : null;
-    var cancelStatus = cancelForm ? cancelForm.querySelector(".form-status") : null;
+  var firebaseConfig = {
+    apiKey: "AIzaSyC9bXWofN3gCQ8ITrInnc-lQ5g53d3TiAw",
+    authDomain: "aurea-fitness.firebaseapp.com",
+    databaseURL: "https://aurea-fitness-default-rtdb.europe-west1.firebasedatabase.app",
+    projectId: "aurea-fitness"
+  };
 
+  /* Envío de correos con EmailJS (https://www.emailjs.com): pega aquí tus tres datos */
+  var EMAILJS = {
+    publicKey: "PEGA_AQUI_TU_PUBLIC_KEY",
+    serviceId: "PEGA_AQUI_TU_SERVICE_ID",
+    templateId: "PEGA_AQUI_TU_TEMPLATE_ID"
+  };
+
+  var CLASSES = [];
+  var db = null;
+
+  function connectFirebase(showError) {
     if (typeof firebase === "undefined") {
-      bookingGrid.textContent = "No se pudo cargar el sistema de reservas. Inténtalo más tarde.";
-      return;
+      showError("No se pudo cargar el sistema de reservas. Inténtalo más tarde.");
+      return false;
     }
-
-    var firebaseConfig = {
-      apiKey: "AIzaSyC9bXWofN3gCQ8ITrInnc-lQ5g53d3TiAw",
-      authDomain: "aurea-fitness.firebaseapp.com",
-      databaseURL: "https://aurea-fitness-default-rtdb.europe-west1.firebasedatabase.app",
-      projectId: "aurea-fitness"
-    };
     if (/PEGA_AQUI/.test(firebaseConfig.databaseURL)) {
-      bookingGrid.textContent = "El sistema de reservas aún no está configurado.";
-      return;
+      showError("El sistema de reservas aún no está configurado.");
+      return false;
     }
-
     if (!firebase.apps.length) {
       firebase.initializeApp(firebaseConfig);
     }
-    var db = firebase.database();
+    db = firebase.database();
+    return true;
+  }
 
-    /* Las clases se leen de la tabla de horarios.html: es el único sitio donde se editan */
-    var CLASSES = [];
+  /* Las clases se leen de la tabla de horarios.html: es el único sitio donde se editan */
+  function slug(text) {
+    return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().slice(0, 3);
+  }
 
-    function slug(text) {
-      return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().slice(0, 3);
-    }
-
-    function loadClasses() {
-      return fetch("horarios.html", { cache: "no-cache" })
-        .then(function (r) {
-          if (!r.ok) throw new Error("http " + r.status);
-          return r.text();
-        })
-        .then(function (html) {
-          var doc = new DOMParser().parseFromString(html, "text/html");
-          var table = doc.querySelector(".timetable");
-          if (!table) throw new Error("sin tabla");
-          var days = Array.prototype.map.call(table.querySelectorAll("thead th"), function (th) {
-            return th.textContent.trim();
-          }).slice(1);
-          var list = [];
-          days.forEach(function (day, col) {
-            table.querySelectorAll("tbody tr").forEach(function (row) {
-              var time = row.querySelector("th").textContent.trim();
-              var cell = row.querySelectorAll("td")[col];
-              var b = cell && cell.querySelector("b");
-              if (!b) return; /* celda vacía */
-              var info = (cell.querySelector("span") || {}).textContent || "";
-              var parts = info.split("·");
-              list.push({
-                id: slug(day) + "-" + time.replace(":", ""),
-                day: day,
-                time: time,
-                name: b.textContent.trim(),
-                duration: parseInt(parts[0], 10) || "",
-                trainer: (parts[1] || "").trim()
-              });
+  function loadClasses() {
+    return fetch("horarios.html", { cache: "no-cache" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("http " + r.status);
+        return r.text();
+      })
+      .then(function (html) {
+        var doc = new DOMParser().parseFromString(html, "text/html");
+        var table = doc.querySelector(".timetable");
+        if (!table) throw new Error("sin tabla");
+        var days = Array.prototype.map.call(table.querySelectorAll("thead th"), function (th) {
+          return th.textContent.trim();
+        }).slice(1);
+        var list = [];
+        days.forEach(function (day, col) {
+          table.querySelectorAll("tbody tr").forEach(function (row) {
+            var time = row.querySelector("th").textContent.trim();
+            var cell = row.querySelectorAll("td")[col];
+            var b = cell && cell.querySelector("b");
+            if (!b) return; /* celda vacía */
+            var info = (cell.querySelector("span") || {}).textContent || "";
+            var parts = info.split("·");
+            list.push({
+              id: slug(day) + "-" + time.replace(":", ""),
+              day: day,
+              time: time,
+              name: b.textContent.trim(),
+              duration: parseInt(parts[0], 10) || "",
+              trainer: (parts[1] || "").trim()
             });
           });
-          if (!list.length) throw new Error("sin clases");
-          CLASSES = list;
         });
-    }
-
-    /* Fecha del sábado más reciente: las plazas se reinician cada sábado a las 00:00 */
-    function weekKey() {
-      var d = new Date();
-      d.setHours(0, 0, 0, 0);
-      d.setDate(d.getDate() - ((d.getDay() + 1) % 7));
-      return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
-    }
-
-    var DAY_INDEX = {
-      "domingo": 0, "dom": 0,
-      "lunes": 1, "lun": 1,
-      "martes": 2, "mar": 2,
-      "miercoles": 3, "miércoles": 3, "mie": 3, "mié": 3,
-      "jueves": 4, "jue": 4,
-      "viernes": 5, "vie": 5,
-      "sabado": 6, "sábado": 6, "sab": 6, "sáb": 6
-    };
-
-    function classStartDate(cls) {
-      var rawDay = (cls.day || "")
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .toLowerCase()
-        .trim();
-      var targetDay = DAY_INDEX[rawDay];
-      if (typeof targetDay !== "number") return null;
-
-      var timeMatch = (cls.time || "").match(/(\d{1,2})\s*:\s*(\d{2})/);
-      if (!timeMatch) return null;
-      var hours = parseInt(timeMatch[1], 10);
-      var minutes = parseInt(timeMatch[2], 10);
-      if (isNaN(hours) || isNaN(minutes)) return null;
-
-      /* Ciclo semanal de sábado (6) a viernes (5), igual que weekKey() */
-      var now = new Date();
-      var sat = new Date(now);
-      sat.setHours(0, 0, 0, 0);
-      sat.setDate(sat.getDate() - ((sat.getDay() + 1) % 7));
-
-      var offsetFromSat = (targetDay + 1) % 7;
-      var dt = new Date(sat);
-      dt.setDate(sat.getDate() + offsetFromSat);
-      dt.setHours(hours, minutes, 0, 0);
-      return dt;
-    }
-
-    function isClassPast(cls) {
-      var start = classStartDate(cls);
-      if (!start) return false;
-      return start.getTime() <= Date.now();
-    }
-
-    function makeBookingId() {
-      return "r-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
-    }
-
-    function normalizeBooking(item, idx) {
-      if (!item || typeof item.nombre !== "string") return null;
-      var cleanName = item.nombre
-        .trim()
-        .replace(/\s+/g, " ")
-        .replace(/[<>]/g, "")
-        .slice(0, MAX_NAME);
-      if (!cleanName) return null;
-      return {
-        id: typeof item.id === "string" && item.id ? item.id : ("legacy-" + idx),
-        nombre: cleanName
-      };
-    }
-
-    /* Normaliza lo que llega de la base de datos: solo entradas válidas con nombre */
-    function toList(v) {
-      if (!v) return [];
-      var raw = Array.isArray(v) ? v : Object.keys(v).map(function (k) { return v[k]; });
-      var out = [];
-      raw.forEach(function (item, idx) {
-        var norm = normalizeBooking(item, idx);
-        if (norm) out.push(norm);
+        if (!list.length) throw new Error("sin clases");
+        CLASSES = list;
       });
-      return out;
+  }
+
+  /* Fecha del sábado más reciente: las plazas se reinician cada sábado a las 00:00 */
+  function weekKey() {
+    var d = new Date();
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - ((d.getDay() + 1) % 7));
+    return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+  }
+
+  var DAY_INDEX = {
+    "domingo": 0, "dom": 0,
+    "lunes": 1, "lun": 1,
+    "martes": 2, "mar": 2,
+    "miercoles": 3, "miércoles": 3, "mie": 3, "mié": 3,
+    "jueves": 4, "jue": 4,
+    "viernes": 5, "vie": 5,
+    "sabado": 6, "sábado": 6, "sab": 6, "sáb": 6
+  };
+
+  function classStartDate(cls) {
+    var rawDay = (cls.day || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .trim();
+    var targetDay = DAY_INDEX[rawDay];
+    if (typeof targetDay !== "number") return null;
+
+    var timeMatch = (cls.time || "").match(/(\d{1,2})\s*:\s*(\d{2})/);
+    if (!timeMatch) return null;
+    var hours = parseInt(timeMatch[1], 10);
+    var minutes = parseInt(timeMatch[2], 10);
+    if (isNaN(hours) || isNaN(minutes)) return null;
+
+    /* Ciclo semanal de sábado (6) a viernes (5), igual que weekKey() */
+    var now = new Date();
+    var sat = new Date(now);
+    sat.setHours(0, 0, 0, 0);
+    sat.setDate(sat.getDate() - ((sat.getDay() + 1) % 7));
+
+    var offsetFromSat = (targetDay + 1) % 7;
+    var dt = new Date(sat);
+    dt.setDate(sat.getDate() + offsetFromSat);
+    dt.setHours(hours, minutes, 0, 0);
+    return dt;
+  }
+
+  function isClassPast(cls) {
+    var start = classStartDate(cls);
+    if (!start) return false;
+    return start.getTime() <= Date.now();
+  }
+
+  function normalizeBooking(item, idx) {
+    if (!item || typeof item.nombre !== "string") return null;
+    var cleanName = item.nombre.trim().replace(/\s+/g, " ").slice(0, MAX_NAME);
+    if (!cleanName) return null;
+    return {
+      id: typeof item.id === "string" && item.id ? item.id : ("legacy-" + idx),
+      nombre: cleanName
+    };
+  }
+
+  /* Normaliza lo que llega de la base de datos: solo entradas válidas con nombre */
+  function toList(v) {
+    if (!v) return [];
+    var raw = Array.isArray(v) ? v : Object.keys(v).map(function (k) { return v[k]; });
+    var out = [];
+    raw.forEach(function (item, idx) {
+      var norm = normalizeBooking(item, idx);
+      if (norm) out.push(norm);
+    });
+    return out;
+  }
+
+
+  /* Código secreto de cancelación: solo viaja en el enlace del correo.
+     En la base de datos pública se guarda únicamente su huella (SHA-256), no el código. */
+  function newCode() {
+    var bytes = new Uint8Array(CODE_LENGTH);
+    window.crypto.getRandomValues(bytes);
+    var out = "";
+    for (var i = 0; i < CODE_LENGTH; i++) {
+      out += CODE_ALPHABET.charAt(bytes[i] % CODE_ALPHABET.length);
     }
+    return out;
+  }
+
+  function prettyCode(code) {
+    return code.replace(/(.{4})(?=.)/g, "$1-");
+  }
+
+  function sha256Id(text) {
+    if (!window.crypto || !window.crypto.subtle) {
+      return Promise.reject(new Error("sin-crypto"));
+    }
+    return window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)).then(function (buf) {
+      return Array.prototype.map.call(new Uint8Array(buf), function (b) {
+        return ("0" + b.toString(16)).slice(-2);
+      }).join("").slice(0, 20);
+    });
+  }
+
+  function cancelUrl(code) {
+    var base = window.location.href.split(/[?#]/)[0];
+    return base + "?c=" + code + "#cancelar-form";
+  }
+
+  function emailConfigured() {
+    return !/PEGA_AQUI/.test(EMAILJS.publicKey + EMAILJS.serviceId + EMAILJS.templateId);
+  }
+
+  function sendCancelEmail(params) {
+    return fetch("https://api.emailjs.com/api/v1.0/email/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        service_id: EMAILJS.serviceId,
+        template_id: EMAILJS.templateId,
+        user_id: EMAILJS.publicKey,
+        template_params: params
+      })
+    }).then(function (r) {
+      if (!r.ok) throw new Error("email " + r.status);
+    });
+  }
+
+  function initBookings() {
+    var select = bookingForm.querySelector("#class-select");
+    var emailInput = bookingForm.querySelector("#r-email");
+    var formStatus = bookingForm.querySelector(".form-status");
+
+    if (!connectFirebase(function (m) { bookingGrid.textContent = m; })) return;
 
     var currentData = {};
     var weekRef = null;
     var shownWeek = null;
-
-    function setCancelFeedback(message, isError) {
-      if (!cancelStatus) return;
-      cancelStatus.textContent = message;
-      cancelStatus.className = "form-status cancel-status " + (isError ? "is-error" : "is-success");
-    }
-
-    function populateCancelBookings(classId, selectedBookingId) {
-      if (!cancelBookingSelect) return;
-      var prevVal = selectedBookingId || cancelBookingSelect.value;
-      cancelBookingSelect.innerHTML = "";
-
-      if (!classId) {
-        var defaultOpt = document.createElement("option");
-        defaultOpt.value = "";
-        defaultOpt.textContent = "Primero elige una clase…";
-        cancelBookingSelect.appendChild(defaultOpt);
-        return;
-      }
-
-      var reservas = toList(currentData[classId]);
-      if (!reservas.length) {
-        var emptyOpt = document.createElement("option");
-        emptyOpt.value = "";
-        emptyOpt.textContent = "No hay reservas en esta clase";
-        cancelBookingSelect.appendChild(emptyOpt);
-        return;
-      }
-
-      var placeholder = document.createElement("option");
-      placeholder.value = "";
-      placeholder.textContent = "Selecciona la reserva…";
-      cancelBookingSelect.appendChild(placeholder);
-
-      /*Los nombres no deben mostrarse publicamente
-      reservas.forEach(function (item) {
-        var opt = document.createElement("option");
-        opt.value = item.id;
-        opt.textContent = item.nombre;
-        cancelBookingSelect.appendChild(opt);
-      });*/
-
-      if (prevVal && reservas.some(function (r) { return r.id === prevVal; })) {
-        cancelBookingSelect.value = prevVal;
-      }
-    }
-
-    function syncCancelSelectors(focusClassId, focusBookingId) {
-      if (!cancelClassSelect || !cancelBookingSelect) return;
-      var currentClassVal = focusClassId || cancelClassSelect.value;
-      cancelClassSelect.innerHTML = '<option value="">Selecciona una clase…</option>';
-
-      CLASSES.forEach(function (cls) {
-        var count = toList(currentData[cls.id]).length;
-        var opt = document.createElement("option");
-        opt.value = cls.id;
-        opt.textContent = cls.day + " " + cls.time + " — " + cls.name + " (" + count + " reservada" + (count === 1 ? "" : "s") + ")";
-        cancelClassSelect.appendChild(opt);
-      });
-
-      if (currentClassVal) {
-        cancelClassSelect.value = currentClassVal;
-      }
-      populateCancelBookings(cancelClassSelect.value, focusBookingId);
-    }
-
-    function cancelBooking(cls, bookingId, bookingName) {
-      if (!weekRef || !cls || !bookingId) return;
-      var confirmed = window.confirm(
-        "¿Cancelar la reserva de " + bookingName + " en " + cls.name + " (" + cls.day + " " + cls.time + ")?"
-      );
-      if (!confirmed) return;
-
-      setCancelFeedback("Cancelando reserva…", false);
-
-      weekRef.child(cls.id).transaction(function (lista) {
-        var arr = toList(lista);
-        var nextArr = arr.filter(function (b) { return b.id !== bookingId; });
-        if (nextArr.length === arr.length) return;
-        return nextArr.length ? nextArr : null;
-      }, function (error, committed) {
-        if (error) {
-          setCancelFeedback("No se pudo cancelar la reserva. Comprueba tu conexión.", true);
-        } else if (!committed) {
-          setCancelFeedback("Esa reserva ya no estaba activa.", true);
-        } else {
-          setCancelFeedback("Reserva cancelada: " + bookingName + " (" + cls.name + ", " + cls.day + " " + cls.time + ").", false);
-          if (cancelForm) cancelForm.reset();
-          populateCancelBookings("", "");
-        }
-      });
-    }
-
-    if (cancelClassSelect) {
-      cancelClassSelect.addEventListener("change", function () {
-        if (cancelStatus) {
-          cancelStatus.textContent = "";
-          cancelStatus.className = "form-status cancel-status";
-        }
-        populateCancelBookings(cancelClassSelect.value, "");
-      });
-    }
-
-    if (cancelForm) {
-      cancelForm.addEventListener("submit", function (e) {
-        e.preventDefault();
-        if (cancelStatus) {
-          cancelStatus.textContent = "";
-          cancelStatus.className = "form-status cancel-status";
-        }
-        var cls = CLASSES.find(function (c) { return c.id === (cancelClassSelect ? cancelClassSelect.value : ""); });
-        if (!cls) {
-          setCancelFeedback("Elige la clase de la que quieres cancelar la reserva.", true);
-          return;
-        }
-        var bookingId = cancelBookingSelect ? cancelBookingSelect.value : "";
-        var reservas = toList(currentData[cls.id]);
-        var target = reservas.find(function (r) { return r.id === bookingId; });
-        if (!target) {
-          setCancelFeedback("Selecciona la reserva que deseas cancelar.", true);
-          return;
-        }
-        cancelBooking(cls, target.id, target.nombre);
-      });
-    }
 
     function listen() {
       var key = weekKey();
@@ -410,7 +334,7 @@
           btnLabel +
           '</button>';
 
-        /* Lista de reservas; nombres añadidos siempre como texto 
+        /* Lista de reservas; nombres añadidos siempre como texto */
         if (reservas.length) {
           var ul = document.createElement("ul");
           ul.style.cssText = "list-style:none; padding:.7em 0 0; margin:1em 0 0; border-top:1px solid var(--teal-600); font-size:.86rem; color:var(--patina-300);";
@@ -423,7 +347,7 @@
           });
 
           card.appendChild(ul);
-        }*/
+        }
 
         bookingGrid.appendChild(card);
       });
@@ -453,9 +377,6 @@
         else select.value = "";
       }
 
-      /* Repoblar los desplegables del formulario de cancelación */
-      syncCancelSelectors();
-
       bookingGrid.querySelectorAll("[data-pick]").forEach(function (btn) {
         btn.addEventListener("click", function () {
           var pickedCls = CLASSES.find(function (c) { return c.id === btn.getAttribute("data-pick"); });
@@ -467,19 +388,36 @@
       });
     }
 
+    function showBookingResult(cls, link, email, emailSent, code) {
+      formStatus.className = "form-status is-success";
+      formStatus.textContent = "¡Reserva realizada! " + cls.name + ", " + cls.day + " a las " + cls.time + ". ";
+      if (emailSent) {
+        formStatus.appendChild(document.createTextNode("Te hemos enviado un correo a " + email + " con el código y el enlace para cancelar."));
+      } else {
+        formStatus.appendChild(document.createTextNode("Guarda tu código de cancelación: " + prettyCode(code) + " · "));
+        var a = document.createElement("a");
+        a.href = link;
+        a.textContent = "enlace para cancelar";
+        formStatus.appendChild(a);
+      }
+    }
+
     bookingForm.addEventListener("submit", function (e) {
       e.preventDefault();
       var nameInput = bookingForm.querySelector("#r-name");
-      var nombre = nameInput.value
-        .trim()
-        .replace(/\s+/g, " ")
-        .replace(/[<>]/g, "")
-        .slice(0, MAX_NAME);
+      var nombre = nameInput.value.trim().replace(/\s+/g, " ").slice(0, MAX_NAME);
+      var email = emailInput ? emailInput.value.trim().slice(0, MAX_EMAIL) : "";
 
       if (!nombre) {
         formStatus.textContent = "Escribe tu nombre para poder reservar.";
         formStatus.className = "form-status is-error";
         nameInput.focus();
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        formStatus.textContent = "Escribe un email válido: te enviaremos el enlace para cancelar la reserva.";
+        formStatus.className = "form-status is-error";
+        if (emailInput) emailInput.focus();
         return;
       }
       var cls = CLASSES.find(function (c) { return c.id === select.value; });
@@ -499,31 +437,145 @@
       formStatus.textContent = "Enviando…";
       formStatus.className = "form-status is-success";
 
-      weekRef.child(cls.id).transaction(function (lista) {
-        if (isClassPast(cls)) return; // aborta si la clase ya empezó
-        var arr = toList(lista).map(function (b) {
-          return { id: b.id, nombre: b.nombre.slice(0, MAX_NAME) };
+      var code = newCode();
+      var bookedWeek = shownWeek;
+
+      sha256Id(code).then(function (id) {
+        return new Promise(function (resolve) {
+          weekRef.child(cls.id).transaction(function (lista) {
+            if (isClassPast(cls)) return; // aborta si la clase ya empezó
+            var arr = toList(lista).map(function (b) {
+              return { id: b.id, nombre: b.nombre.slice(0, MAX_NAME) };
+            });
+            if (arr.length >= CAPACITY) return; // aborta: la clase se completó justo antes
+            arr.push({ id: id, nombre: nombre });
+            return arr;
+          }, function (error, committed) {
+            resolve({ error: error, committed: committed, id: id });
+          });
         });
-        if (arr.length >= CAPACITY) return; // aborta: la clase se completó justo antes
-        arr.push({ id: makeBookingId(), nombre: nombre });
-        return arr;
-      }, function (error, committed) {
+      }).then(function (res) {
         submitBtn.disabled = false;
-        if (error) {
+        if (res.error) {
           formStatus.textContent = "No se pudo enviar la reserva. Comprueba tu conexión.";
           formStatus.className = "form-status is-error";
-        } else if (!committed) {
+          return;
+        }
+        if (!res.committed) {
           formStatus.textContent = isClassPast(cls)
             ? "Esa clase ya ha empezado o ha pasado."
             : "Justo se ha completado esa clase. Elige otro horario.";
           formStatus.className = "form-status is-error";
-        } else {
-          formStatus.textContent = "¡Reserva realizada! " + cls.name + ", " + cls.day + " a las " + cls.time + ".";
-          formStatus.className = "form-status is-success";
-          bookingForm.reset();
+          return;
         }
+
+        /* Contacto en una zona de la base de datos que solo se puede escribir, no leer desde la web */
+        db.ref("contactos/" + bookedWeek + "/" + res.id).set({
+          nombre: nombre,
+          email: email,
+          clase: cls.id,
+          creado: firebase.database.ServerValue.TIMESTAMP
+        }).catch(function () {});
+
+        var link = cancelUrl(code);
+        bookingForm.reset();
+
+        if (!emailConfigured()) {
+          showBookingResult(cls, link, email, false, code);
+          return;
+        }
+        sendCancelEmail({
+          to_email: email,
+          to_name: nombre,
+          class_name: cls.name,
+          class_day: cls.day,
+          class_time: cls.time,
+          code: prettyCode(code),
+          cancel_url: link
+        }).then(function () {
+          showBookingResult(cls, link, email, true, code);
+        }).catch(function () {
+          showBookingResult(cls, link, email, false, code);
+        });
+      }).catch(function () {
+        submitBtn.disabled = false;
+        formStatus.textContent = "Tu navegador no permite hacer reservas seguras. Usa la web con https:// o un navegador actualizado.";
+        formStatus.className = "form-status is-error";
       });
     });
+
+    /* Cancelación: el código llega por correo (o se abre el enlace reservar.html?c=CÓDIGO) */
+    if (cancelForm) {
+      var cancelInput = cancelForm.querySelector("#cancel-code");
+      var cancelStatus = cancelForm.querySelector(".form-status");
+
+      var setCancelFeedback = function (message, isError) {
+        if (!cancelStatus) return;
+        cancelStatus.textContent = message;
+        cancelStatus.className = "form-status " + (isError ? "is-error" : "is-success");
+      };
+
+      var urlCode = (new URLSearchParams(window.location.search).get("c") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (urlCode.length === CODE_LENGTH && cancelInput) cancelInput.value = prettyCode(urlCode);
+
+      cancelForm.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var code = (cancelInput ? cancelInput.value : "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+        if (code.length !== CODE_LENGTH) {
+          setCancelFeedback("Escribe el código de 12 caracteres que te enviamos por correo.", true);
+          return;
+        }
+        if (!weekRef) {
+          setCancelFeedback("Estamos cargando las reservas. Inténtalo de nuevo en unos segundos.", true);
+          return;
+        }
+
+        sha256Id(code).then(function (hashId) {
+          var found = null;
+          CLASSES.forEach(function (cls) {
+            toList(currentData[cls.id]).forEach(function (b) {
+              if (b.id === hashId) found = { cls: cls, booking: b };
+            });
+          });
+          if (!found) {
+            setCancelFeedback("No encontramos ninguna reserva con ese código. Puede que ya esté cancelada.", true);
+            return;
+          }
+          var cls = found.cls;
+          if (isClassPast(cls)) {
+            setCancelFeedback("Esa reserva ya no se puede cancelar: la clase ya ha empezado o ha pasado.", true);
+            return;
+          }
+          if (!window.confirm("¿Cancelar la reserva de " + found.booking.nombre + " en " + cls.name + " (" + cls.day + " " + cls.time + ")?")) return;
+
+          setCancelFeedback("Cancelando reserva…", false);
+          var cancelWeek = shownWeek;
+          var removed = false;
+          weekRef.child(cls.id).transaction(function (lista) {
+            removed = false;
+            if (lista === null) return lista; // aún sin datos locales: el servidor reintentará con los reales
+            if (isClassPast(cls)) return;
+            var arr = toList(lista);
+            var next = arr.filter(function (b) { return b.id !== hashId; });
+            if (next.length === arr.length) return; // la reserva ya no está
+            removed = true;
+            return next.length ? next.map(function (b) { return { id: b.id, nombre: b.nombre }; }) : null;
+          }, function (error, committed) {
+            if (error) {
+              setCancelFeedback("No se pudo cancelar la reserva. Comprueba tu conexión.", true);
+            } else if (committed && removed) {
+              db.ref("contactos/" + cancelWeek + "/" + hashId).remove().catch(function () {});
+              setCancelFeedback("Reserva cancelada: " + cls.name + ", " + cls.day + " a las " + cls.time + ". La plaza vuelve a estar libre.", false);
+              cancelForm.reset();
+            } else {
+              setCancelFeedback("No se pudo cancelar: la reserva ya no existe o la clase ya ha empezado.", true);
+            }
+          });
+        }).catch(function () {
+          setCancelFeedback("Tu navegador no permite comprobar el código. Usa la web con https:// o un navegador actualizado.", true);
+        });
+      });
+    }
 
     bookingGrid.textContent = "Cargando clases…";
     loadClasses().then(function () {
