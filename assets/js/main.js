@@ -78,12 +78,8 @@
     projectId: "aurea-fitness"
   };
 
-  /* Envío de correos con EmailJS (https://www.emailjs.com): pega aquí tus tres datos */
-  var EMAILJS = {
-    publicKey: "PEGA_AQUI_TU_PUBLIC_KEY",
-    serviceId: "PEGA_AQUI_TU_SERVICE_ID",
-    templateId: "PEGA_AQUI_TU_TEMPLATE_ID"
-  };
+  /* Envío del correo con un Google Apps Script propio: pega aquí la URL de tu aplicación web (termina en /exec) */
+  var MAIL_ENDPOINT = "https://script.google.com/macros/s/AKfycbyfJjlvWYbcM0vPA8WLPV8bl8nnV7aMBAlVYngMI5Vrmw45a7KH8tWnnKmcefOCkEoM/exec";
 
   var CLASSES = [];
   var db = null;
@@ -254,28 +250,43 @@
   }
 
   function emailConfigured() {
-    return !/PEGA_AQUI/.test(EMAILJS.publicKey + EMAILJS.serviceId + EMAILJS.templateId);
+    return !/PEGA_AQUI/.test(MAIL_ENDPOINT);
   }
 
-  function sendCancelEmail(params) {
-    return fetch("https://api.emailjs.com/api/v1.0/email/send", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        service_id: EMAILJS.serviceId,
-        template_id: EMAILJS.templateId,
-        user_id: EMAILJS.publicKey,
-        template_params: params
-      })
-    }).then(function (r) {
-      if (!r.ok) throw new Error("email " + r.status);
-    });
+  function sendCancelEmail(data) {
+    /* Sin cabeceras: es una petición "simple", no necesita permisos CORS previos */
+    return fetch(MAIL_ENDPOINT, { method: "POST", body: JSON.stringify(data) })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (!res || !res.ok) throw new Error("email");
+      });
+  }
+
+  /* Códigos guardados en este dispositivo: así la persona no depende solo de apuntarlo */
+  var STORAGE_KEY = "aurea-codigos-reserva";
+  function readSaved() {
+    try {
+      var v = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "[]");
+      return Array.isArray(v) ? v.filter(function (c) { return typeof c === "string" && c.length === CODE_LENGTH; }) : [];
+    } catch (err) {
+      return [];
+    }
+  }
+  function writeSaved(list) {
+    try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(-20))); } catch (err) {}
+  }
+  function saveCode(code) {
+    writeSaved(readSaved().concat(code));
+  }
+  function removeCode(code) {
+    writeSaved(readSaved().filter(function (c) { return c !== code; }));
   }
 
   function initBookings() {
     var select = bookingForm.querySelector("#class-select");
     var emailInput = bookingForm.querySelector("#r-email");
     var formStatus = bookingForm.querySelector(".form-status");
+    var cancelInput = cancelForm ? cancelForm.querySelector("#cancel-code") : null;
 
     if (!connectFirebase(function (m) { bookingGrid.textContent = m; })) return;
 
@@ -386,19 +397,47 @@
           select.focus();
         });
       });
+
+      prefillSavedCode();
     }
 
-    function showBookingResult(cls, link, email, emailSent, code) {
+    function prefillSavedCode() {
+      if (!cancelInput || cancelInput.value) return;
+      var saved = readSaved();
+      if (!saved.length) return;
+      Promise.all(saved.map(function (code) {
+        return sha256Id(code).then(function (h) { return { code: code, h: h }; });
+      })).then(function (items) {
+        if (cancelInput.value) return;
+        var alive = items.filter(function (it) {
+          return CLASSES.some(function (cls) {
+            return !isClassPast(cls) && toList(currentData[cls.id]).some(function (b) { return b.id === it.h; });
+          });
+        });
+        if (alive.length) cancelInput.value = prettyCode(alive[alive.length - 1].code);
+      }).catch(function () {});
+    }
+
+    function showBookingResult(cls, link, email, code, emailSent) {
       formStatus.className = "form-status is-success";
-      formStatus.textContent = "¡Reserva realizada! " + cls.name + ", " + cls.day + " a las " + cls.time + ". ";
-      if (emailSent) {
-        formStatus.appendChild(document.createTextNode("Te hemos enviado un correo a " + email + " con el código y el enlace para cancelar."));
-      } else {
-        formStatus.appendChild(document.createTextNode("Guarda tu código de cancelación: " + prettyCode(code) + " · "));
-        var a = document.createElement("a");
-        a.href = link;
-        a.textContent = "enlace para cancelar";
-        formStatus.appendChild(a);
+      formStatus.textContent = "¡Reserva realizada! " + cls.name + ", " + cls.day + " a las " + cls.time + ". " +
+        (emailSent
+          ? "Te hemos enviado un correo a " + email + " con el enlace para cancelar. "
+          : "No hemos podido enviarte el correo. ") +
+        "Tu código de cancelación: " + prettyCode(code) + " · ";
+      var a = document.createElement("a");
+      a.href = link;
+      a.textContent = "enlace para cancelar";
+      formStatus.appendChild(a);
+      if (!emailSent) {
+        var body = "Tu reserva en ΛUREΛ FITNESS: " + cls.name + ", " + cls.day + " a las " + cls.time + ".\r\n\r\n" +
+          "Código de cancelación: " + prettyCode(code) + "\r\n" +
+          "Cancelar: " + link;
+        var m = document.createElement("a");
+        m.href = "mailto:" + encodeURIComponent(email) + "?subject=" + encodeURIComponent("Mi reserva: " + cls.name) + "&body=" + encodeURIComponent(body);
+        m.textContent = "enviármelo por correo";
+        formStatus.appendChild(document.createTextNode(" · "));
+        formStatus.appendChild(m);
       }
     }
 
@@ -415,7 +454,7 @@
         return;
       }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        formStatus.textContent = "Escribe un email válido: te enviaremos el enlace para cancelar la reserva.";
+        formStatus.textContent = "Escribe un email válido: te enviaremos el código y el enlace para cancelar la reserva.";
         formStatus.className = "form-status is-error";
         if (emailInput) emailInput.focus();
         return;
@@ -469,7 +508,7 @@
           return;
         }
 
-        /* Contacto en una zona de la base de datos que solo se puede escribir, no leer desde la web */
+        /* El contacto se guarda en una zona de la base de datos que solo se puede escribir, no leer desde la web */
         db.ref("contactos/" + bookedWeek + "/" + res.id).set({
           nombre: nombre,
           email: email,
@@ -478,24 +517,25 @@
         }).catch(function () {});
 
         var link = cancelUrl(code);
+        saveCode(code);
         bookingForm.reset();
+        prefillSavedCode();
 
         if (!emailConfigured()) {
-          showBookingResult(cls, link, email, false, code);
+          showBookingResult(cls, link, email, code, false);
           return;
         }
         sendCancelEmail({
-          to_email: email,
-          to_name: nombre,
-          class_name: cls.name,
-          class_day: cls.day,
-          class_time: cls.time,
-          code: prettyCode(code),
-          cancel_url: link
+          week: bookedWeek,
+          classId: cls.id,
+          code: code,
+          email: email,
+          nombre: nombre,
+          clase: cls.name + ", " + cls.day + " a las " + cls.time
         }).then(function () {
-          showBookingResult(cls, link, email, true, code);
+          showBookingResult(cls, link, email, code, true);
         }).catch(function () {
-          showBookingResult(cls, link, email, false, code);
+          showBookingResult(cls, link, email, code, false);
         });
       }).catch(function () {
         submitBtn.disabled = false;
@@ -506,7 +546,6 @@
 
     /* Cancelación: el código llega por correo (o se abre el enlace reservar.html?c=CÓDIGO) */
     if (cancelForm) {
-      var cancelInput = cancelForm.querySelector("#cancel-code");
       var cancelStatus = cancelForm.querySelector(".form-status");
 
       var setCancelFeedback = function (message, isError) {
@@ -565,6 +604,7 @@
               setCancelFeedback("No se pudo cancelar la reserva. Comprueba tu conexión.", true);
             } else if (committed && removed) {
               db.ref("contactos/" + cancelWeek + "/" + hashId).remove().catch(function () {});
+              removeCode(code);
               setCancelFeedback("Reserva cancelada: " + cls.name + ", " + cls.day + " a las " + cls.time + ". La plaza vuelve a estar libre.", false);
               cancelForm.reset();
             } else {
